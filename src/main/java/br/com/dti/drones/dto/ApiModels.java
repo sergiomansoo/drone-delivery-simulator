@@ -5,8 +5,11 @@ import br.com.dti.drones.domain.Pedido;
 import br.com.dti.drones.domain.Planejamento;
 import br.com.dti.drones.domain.Prioridade;
 import br.com.dti.drones.domain.Viagem;
+import br.com.dti.drones.simulation.DroneRuntime;
+import br.com.dti.drones.simulation.SimulationSnapshot;
 import jakarta.validation.constraints.NotNull;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -47,6 +50,23 @@ public final class ApiModels {
         public static PlanejamentoResponse from(Planejamento planejamento) {
             return new PlanejamentoResponse(planejamento.id(), planejamento.pedidosConsiderados(), planejamento.viagens()
                     .stream().map(ViagemResponse::from).toList(), planejamento.filasPorDrone());
+        }
+    }
+
+    public record DroneStatusResponse(long droneId, String estado, Long viagemAtualId,
+                                      Long pedidoAtualId, List<Long> viagensPendentes,
+                                      Instant proximaTransicaoEm, long viagensConcluidas) {
+        public static DroneStatusResponse from(DroneRuntime runtime) {
+            return new DroneStatusResponse(runtime.droneId(), runtime.estado().name(), runtime.viagemAtualId(),
+                    runtime.pedidoAtualId(), runtime.viagensPendentes(), runtime.proximaTransicaoEm(),
+                    runtime.viagensConcluidas());
+        }
+    }
+
+    public record SimulationStatusResponse(Instant consultadoEm, List<DroneStatusResponse> drones) {
+        public static SimulationStatusResponse from(SimulationSnapshot snapshot) {
+            return new SimulationStatusResponse(snapshot.consultadoEm(), snapshot.drones().stream()
+                    .map(DroneStatusResponse::from).toList());
         }
     }
 }

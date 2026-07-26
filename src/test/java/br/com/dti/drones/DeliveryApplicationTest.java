@@ -108,6 +108,9 @@ class DeliveryApplicationTest {
         mockMvc.perform(get("/pedidos"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].status").value("PLANEJADO"));
+        mockMvc.perform(get("/drones/status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.drones[0].estado").value("IDLE"));
         mockMvc.perform(get("/planejamentos/1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.pedidosConsiderados.length()").value(2));

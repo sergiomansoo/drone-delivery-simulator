@@ -9,6 +9,7 @@ import br.com.dti.drones.domain.Prioridade;
 import br.com.dti.drones.domain.StatusPedido;
 import br.com.dti.drones.exception.ApiException;
 import br.com.dti.drones.repository.InMemoryStore;
+import br.com.dti.drones.simulation.SimulationService;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -18,14 +19,18 @@ import java.util.concurrent.locks.Lock;
 @Service
 public class DeliveryService {
     private final InMemoryStore store;
+    private final SimulationService simulationService;
     private final PlanningAlgorithm algorithm = new PlanningAlgorithm();
 
-    public DeliveryService(InMemoryStore store) {
+    public DeliveryService(InMemoryStore store, SimulationService simulationService) {
         this.store = store;
+        this.simulationService = simulationService;
     }
 
     public Drone criarDrone(double capacidadeKg, double alcanceKm) {
-        return store.save(new Drone(store.nextDroneId(), capacidadeKg, alcanceKm));
+        Drone drone = store.save(new Drone(store.nextDroneId(), capacidadeKg, alcanceKm));
+        simulationService.registrarDrone(drone.id());
+        return drone;
     }
 
     public List<Drone> listarDrones() {
@@ -65,7 +70,9 @@ public class DeliveryService {
             }
             Planejamento calculado = algorithm.plan(store.nextPlanejamentoId(), lote, store.drones(), store::nextViagemId)
                     .comPedidosPlanejados();
-            return store.publish(calculado);
+            Planejamento publicado = store.publish(calculado);
+            simulationService.registrarPlanejamento(publicado);
+            return publicado;
         } finally {
             lock.unlock();
         }

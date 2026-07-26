@@ -42,6 +42,9 @@ mvn test
 | `GET` | `/pedidos` | Lista os pedidos e seus estados. |
 | `POST` | `/planejamentos` | Cria um planejamento em lote para pedidos pendentes. |
 | `GET` | `/planejamentos/{id}` | Consulta um planejamento já criado. |
+| `GET` | `/drones/status` | Mostra o estado operacional, a viagem atual e a próxima transição. |
+| `POST` | `/simulacao/iniciar` | Inicia a próxima viagem de todos os drones ociosos com fila. |
+| `POST` | `/drones/{id}/simulacao/iniciar` | Inicia a próxima viagem de um drone específico. |
 
 ### Exemplo de fluxo
 
@@ -139,6 +142,40 @@ A prioridade **não** interfere na ordenação nem cria uma viagem extra. Ela s�
 
 O método é uma heurística Best Fit Decreasing com inserção mais barata. Ele tenta reduzir a quantidade de viagens, mas **não garante o mínimo global matemático**, nem a menor distância global ou o menor tempo total.
 
+## Simulação automática em tempo real
+
+O planejamento e a execução são operações separadas. `POST /planejamentos` somente calcula as rotas, marca os pedidos como `PLANEJADO` e coloca os IDs das viagens nas filas dos drones; ele nunca inicia uma entrega.
+
+O lançamento é intencional e pode acontecer no momento escolhido pelo usuário:
+
+- `POST /simulacao/iniciar` inicia uma viagem de cada drone `IDLE` que possua fila.
+- `POST /drones/{id}/simulacao/iniciar` inicia somente a próxima viagem daquele drone.
+
+Depois do lançamento, a aplicação controla as transições automaticamente por um único agendador Spring:
+
+```text
+IDLE → CARREGANDO → EM_VOO → ENTREGANDO → RETORNANDO → IDLE
+```
+
+Os tempos iniciais estão em `src/main/resources/application.yml`: carregamento de 5 s, entrega de 3 s e velocidade de 1,0 km/s. Cada trecho de voo usa distância euclidiana dividida pela velocidade. O projeto não usa `Thread.sleep` nem cria uma thread por drone; as tarefas são agendadas em uma única fila, enquanto um lock protege o estado quando um endpoint e um evento automático ocorrem ao mesmo tempo.
+
+Ao terminar uma viagem e retornar à base, o drone volta a `IDLE`, mas a próxima viagem continua aguardando novo comando manual. Assim, o usuário controla o lançamento da frota, mas não precisa alterar cada estado manualmente.
+
+Os pedidos evoluem assim:
+
+```text
+PENDENTE → PLANEJADO → EM_ENTREGA → ENTREGUE
+```
+
+### Demonstração no Swagger
+
+1. Cadastre o drone A com 3 kg / 20 km e o drone B com 10 kg / 50 km.
+2. Cadastre o pedido A em `(2,0)`, 2 kg, e o pedido B em `(15,0)`, 9 kg.
+3. Chame `POST /planejamentos`: ambos permanecem `IDLE`.
+4. Chame `POST /simulacao/iniciar`: ambos passam para `CARREGANDO`.
+5. Após aproximadamente sete segundos, consulte `GET /drones/status`: o drone A estará `ENTREGANDO` e o drone B estará `EM_VOO`.
+6. Consulte `GET /pedidos` para observar `EM_ENTREGA` e, depois, `ENTREGUE`.
+
 ## Concorrência, consistência e erros
 
 Somente um planejamento pode rodar por vez. A aplicação obtém exclusão mútua, captura os pedidos pendentes, calcula todo o resultado e só então publica o planejamento e altera os estados. Se o cálculo falhar, não há planejamento parcial e o lote permanece pendente.
@@ -158,12 +195,12 @@ Os principais status são `400` para entrada estruturalmente inválida, `404` pa
 
 ## Armazenamento e itens fora do escopo
 
-Todos os dados ficam somente em memória e são perdidos ao reiniciar a aplicação. O MVP não implementa banco de dados, JPA, autenticação, atualização/remoção de recursos, frontend, dashboard, bateria, recarga automática, obstáculos, A*, tempo de voo, threads de execução, WebSocket, máquina de estados de drone ou otimização exata.
+Todos os dados ficam somente em memória e são perdidos ao reiniciar a aplicação. O projeto não implementa banco de dados, JPA, autenticação, atualização/remoção de recursos, frontend, dashboard, bateria, recarga automática, obstáculos, A*, WebSocket ou otimização exata.
 
 ## Evoluções futuras
 
 - Persistência em banco de dados.
-- Gestão de execução em tempo real e estados do drone.
+- Bateria, consumo por quilômetro e recarga automática.
 - Obstáculos, zonas de exclusão e cálculo de rotas avançado.
-- Métricas de tempo/bateria e uma interface de acompanhamento.
+- Métricas e uma interface de acompanhamento em tempo real.
 - Otimização exata para cenários de menor escala.

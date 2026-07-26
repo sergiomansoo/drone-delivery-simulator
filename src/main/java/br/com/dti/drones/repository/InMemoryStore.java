@@ -4,6 +4,7 @@ import br.com.dti.drones.domain.Drone;
 import br.com.dti.drones.domain.Pedido;
 import br.com.dti.drones.domain.Planejamento;
 import br.com.dti.drones.domain.StatusPedido;
+import br.com.dti.drones.domain.Viagem;
 import org.springframework.stereotype.Repository;
 
 import java.util.Comparator;
@@ -23,6 +24,7 @@ public class InMemoryStore {
     private final ConcurrentMap<Long, Drone> drones = new ConcurrentHashMap<>();
     private final ConcurrentMap<Long, Pedido> pedidos = new ConcurrentHashMap<>();
     private final ConcurrentMap<Long, Planejamento> planejamentos = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Long, Viagem> viagens = new ConcurrentHashMap<>();
     private final ReentrantLock planningLock = new ReentrantLock();
 
     public long nextDroneId() { return droneIds.incrementAndGet(); }
@@ -60,7 +62,34 @@ public class InMemoryStore {
         planejamento.viagens().forEach(viagem -> viagem.pedidos().forEach(pedido -> pedidos.computeIfPresent(
                 pedido.id(), (id, existing) -> existing.status() == StatusPedido.PENDENTE ? existing.planejado() : existing)));
         planejamentos.put(planejamento.id(), planejamento);
+        planejamento.viagens().forEach(viagem -> viagens.put(viagem.id(), viagem));
         return planejamento;
+    }
+
+    public Optional<Drone> findDrone(long id) {
+        return Optional.ofNullable(drones.get(id));
+    }
+
+    public Optional<Viagem> findViagem(long id) {
+        return Optional.ofNullable(viagens.get(id));
+    }
+
+    public Pedido marcarEmEntrega(long pedidoId) {
+        return pedidos.compute(pedidoId, (id, pedido) -> {
+            if (pedido == null) {
+                throw new IllegalArgumentException("pedido não encontrado");
+            }
+            return pedido.emEntrega();
+        });
+    }
+
+    public Pedido marcarEntregue(long pedidoId) {
+        return pedidos.compute(pedidoId, (id, pedido) -> {
+            if (pedido == null) {
+                throw new IllegalArgumentException("pedido não encontrado");
+            }
+            return pedido.entregue();
+        });
     }
 
     public Optional<Planejamento> findPlanejamento(long id) {

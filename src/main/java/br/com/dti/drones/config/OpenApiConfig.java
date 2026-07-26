@@ -12,6 +12,7 @@ public class OpenApiConfig {
         return new OpenAPI().info(new Info()
                 .title("Simulador de Encomendas em Drone")
                 .version("1.0.0")
-                .description("API REST em memória. O planejamento usa uma heurística Best Fit Decreasing com inserção mais barata: tenta reduzir viagens, mas não garante o mínimo global."));
+                .description("API REST em memória. O planejamento usa Best Fit Decreasing com inserção mais barata e apenas cria filas. "
+                        + "A simulação é iniciada manualmente e muda os estados dos drones automaticamente em tempo real."));
     }
 }

@@ -19,4 +19,18 @@ public record Pedido(long id, Point destino, double pesoKg, Prioridade prioridad
     public Pedido planejado() {
         return new Pedido(id, destino, pesoKg, prioridade, StatusPedido.PLANEJADO);
     }
+
+    public Pedido emEntrega() {
+        if (status != StatusPedido.PLANEJADO) {
+            throw new IllegalStateException("pedido deve estar planejado antes de entrar em entrega");
+        }
+        return new Pedido(id, destino, pesoKg, prioridade, StatusPedido.EM_ENTREGA);
+    }
+
+    public Pedido entregue() {
+        if (status != StatusPedido.EM_ENTREGA) {
+            throw new IllegalStateException("pedido deve estar em entrega antes de ser concluído");
+        }
+        return new Pedido(id, destino, pesoKg, prioridade, StatusPedido.ENTREGUE);
+    }
 }

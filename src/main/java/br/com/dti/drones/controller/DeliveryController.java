@@ -2,7 +2,10 @@ package br.com.dti.drones.controller;
 
 import br.com.dti.drones.dto.ApiModels;
 import br.com.dti.drones.service.DeliveryService;
+import br.com.dti.drones.simulation.SimulationService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -19,9 +22,11 @@ import java.util.List;
 @Tag(name = "Simulador de drones", description = "Cadastro de frota, pedidos e planejamento heurístico de viagens")
 public class DeliveryController {
     private final DeliveryService service;
+    private final SimulationService simulationService;
 
-    public DeliveryController(DeliveryService service) {
+    public DeliveryController(DeliveryService service, SimulationService simulationService) {
         this.service = service;
+        this.simulationService = simulationService;
     }
 
     @PostMapping("/drones")
@@ -62,5 +67,32 @@ public class DeliveryController {
     @Operation(summary = "Consulta um planejamento")
     public ApiModels.PlanejamentoResponse buscarPlanejamento(@PathVariable long id) {
         return ApiModels.PlanejamentoResponse.from(service.buscarPlanejamento(id));
+    }
+
+    @GetMapping("/drones/status")
+    @Operation(summary = "Consulta o estado operacional e a próxima transição de cada drone")
+    public ApiModels.SimulationStatusResponse statusDrones() {
+        return ApiModels.SimulationStatusResponse.from(simulationService.status());
+    }
+
+    @PostMapping("/simulacao/iniciar")
+    @Operation(summary = "Inicia todas as primeiras viagens de drones ociosos que tenham fila")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Drones prontos iniciados"),
+            @ApiResponse(responseCode = "409", description = "Não há drones ociosos com viagem planejada")
+    })
+    public ApiModels.SimulationStatusResponse iniciarTodos() {
+        return ApiModels.SimulationStatusResponse.from(simulationService.iniciarTodos());
+    }
+
+    @PostMapping("/drones/{id}/simulacao/iniciar")
+    @Operation(summary = "Inicia a próxima viagem planejada de um drone específico")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Próxima viagem iniciada"),
+            @ApiResponse(responseCode = "404", description = "Drone não encontrado"),
+            @ApiResponse(responseCode = "409", description = "Drone ocupado ou sem viagem planejada")
+    })
+    public ApiModels.SimulationStatusResponse iniciarDrone(@PathVariable long id) {
+        return ApiModels.SimulationStatusResponse.from(simulationService.iniciarDrone(id));
     }
 }
