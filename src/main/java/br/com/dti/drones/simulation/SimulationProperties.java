@@ -15,10 +15,6 @@ public record SimulationProperties(
         @DecimalMin(value = "0.001") double velocidadeKmPorSegundo,
         @DecimalMin(value = "0.001") double recargaPercentualPorSegundo) {
 
-    public SimulationProperties(long carregamentoSegundos, long entregaSegundos, double velocidadeKmPorSegundo) {
-        this(carregamentoSegundos, entregaSegundos, velocidadeKmPorSegundo, 10.0);
-    }
-
     public Duration carregamento() {
         return Duration.ofSeconds(carregamentoSegundos);
     }

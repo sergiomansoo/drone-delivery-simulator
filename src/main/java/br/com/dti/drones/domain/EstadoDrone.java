@@ -5,5 +5,6 @@ public enum EstadoDrone {
     CARREGANDO,
     EM_VOO,
     ENTREGANDO,
-    RETORNANDO
+    RETORNANDO,
+    RECARREGANDO
 }

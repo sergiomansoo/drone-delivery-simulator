@@ -4,5 +4,6 @@ public enum TipoEventoSimulacao {
     FIM_CARREGAMENTO,
     CHEGADA_PEDIDO,
     FIM_ENTREGA,
-    CHEGADA_BASE
+    CHEGADA_BASE,
+    FIM_RECARGA
 }

@@ -108,11 +108,12 @@ public final class ApiModels {
         }
     }
 
-    public record DroneStatusResponse(long droneId, String estado, Long viagemAtualId,
+    public record DroneStatusResponse(long droneId, String estado, double bateriaPercentual, Long viagemAtualId,
                                       Long pedidoAtualId, List<Long> viagensPendentes,
                                       Instant proximaTransicaoEm, long viagensConcluidas) {
         public static DroneStatusResponse from(DroneRuntime runtime) {
-            return new DroneStatusResponse(runtime.droneId(), runtime.estado().name(), runtime.viagemAtualId(),
+            return new DroneStatusResponse(runtime.droneId(), runtime.estado().name(), runtime.bateriaPercentual(),
+                    runtime.viagemAtualId(),
                     runtime.pedidoAtualId(), runtime.viagensPendentes(), runtime.proximaTransicaoEm(),
                     runtime.viagensConcluidas());
         }
