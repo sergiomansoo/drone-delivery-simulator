@@ -23,9 +23,7 @@ public final class PlanningAlgorithm {
     private static final Point BASE = new Point(0.0, 0.0);
 
     public Planejamento plan(long planejamentoId, List<Pedido> pendentes, List<Drone> frota, LongSupplier proximoIdViagem) {
-        List<Pedido> ordenados = pendentes.stream()
-                .sorted(Comparator.comparingDouble(Pedido::pesoKg).reversed().thenComparingLong(Pedido::id))
-                .toList();
+        List<Pedido> ordenados = List.copyOf(pendentes);
         List<TripBuilder> abertas = new ArrayList<>();
 
         for (Pedido pedido : ordenados) {

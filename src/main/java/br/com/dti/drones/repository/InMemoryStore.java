@@ -3,8 +3,10 @@ package br.com.dti.drones.repository;
 import br.com.dti.drones.domain.Drone;
 import br.com.dti.drones.domain.Pedido;
 import br.com.dti.drones.domain.Planejamento;
+import br.com.dti.drones.domain.Prioridade;
 import br.com.dti.drones.domain.StatusPedido;
 import br.com.dti.drones.domain.Viagem;
+import br.com.dti.drones.domain.ZonaExclusao;
 import org.springframework.stereotype.Repository;
 
 import java.util.Comparator;
@@ -17,20 +19,28 @@ import java.util.concurrent.locks.ReentrantLock;
 
 @Repository
 public class InMemoryStore {
+    private static final Comparator<Pedido> ORDEM_FILA = Comparator
+            .comparingInt((Pedido pedido) -> ordemDaPrioridade(pedido.prioridade()))
+            .thenComparing(Pedido::criadoEm)
+            .thenComparingLong(Pedido::id);
+
     private final AtomicLong droneIds = new AtomicLong();
     private final AtomicLong pedidoIds = new AtomicLong();
     private final AtomicLong viagemIds = new AtomicLong();
     private final AtomicLong planejamentoIds = new AtomicLong();
+    private final AtomicLong zonaIds = new AtomicLong();
     private final ConcurrentMap<Long, Drone> drones = new ConcurrentHashMap<>();
     private final ConcurrentMap<Long, Pedido> pedidos = new ConcurrentHashMap<>();
     private final ConcurrentMap<Long, Planejamento> planejamentos = new ConcurrentHashMap<>();
     private final ConcurrentMap<Long, Viagem> viagens = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Long, ZonaExclusao> zonas = new ConcurrentHashMap<>();
     private final ReentrantLock planningLock = new ReentrantLock();
 
     public long nextDroneId() { return droneIds.incrementAndGet(); }
     public long nextPedidoId() { return pedidoIds.incrementAndGet(); }
     public long nextViagemId() { return viagemIds.incrementAndGet(); }
     public long nextPlanejamentoId() { return planejamentoIds.incrementAndGet(); }
+    public long nextZonaId() { return zonaIds.incrementAndGet(); }
     public ReentrantLock planningLock() { return planningLock; }
 
     public Drone save(Drone drone) {
@@ -43,6 +53,11 @@ public class InMemoryStore {
         return pedido;
     }
 
+    public ZonaExclusao save(ZonaExclusao zona) {
+        zonas.put(zona.id(), zona);
+        return zona;
+    }
+
     public List<Drone> drones() {
         return drones.values().stream().sorted(Comparator.comparingLong(Drone::id)).toList();
     }
@@ -51,10 +66,22 @@ public class InMemoryStore {
         return pedidos.values().stream().sorted(Comparator.comparingLong(Pedido::id)).toList();
     }
 
+    public List<Viagem> viagens() {
+        return viagens.values().stream().sorted(Comparator.comparingLong(Viagem::id)).toList();
+    }
+
+    public List<ZonaExclusao> zonas() {
+        return zonas.values().stream().sorted(Comparator.comparingLong(ZonaExclusao::id)).toList();
+    }
+
     public List<Pedido> pendingSnapshot() {
+        return filaDeEntrega();
+    }
+
+    public List<Pedido> filaDeEntrega() {
         return pedidos.values().stream()
                 .filter(pedido -> pedido.status() == StatusPedido.PENDENTE)
-                .sorted(Comparator.comparingLong(Pedido::id))
+                .sorted(ORDEM_FILA)
                 .toList();
     }
 
@@ -72,6 +99,18 @@ public class InMemoryStore {
 
     public Optional<Viagem> findViagem(long id) {
         return Optional.ofNullable(viagens.get(id));
+    }
+
+    public Optional<ZonaExclusao> findZona(long id) {
+        return Optional.ofNullable(zonas.get(id));
+    }
+
+    public boolean deleteZona(long id) {
+        return zonas.remove(id) != null;
+    }
+
+    public Optional<Pedido> findPedido(long id) {
+        return Optional.ofNullable(pedidos.get(id));
     }
 
     public Pedido marcarEmEntrega(long pedidoId) {
@@ -101,5 +140,13 @@ public class InMemoryStore {
                 .sorted(Comparator.comparingLong(Planejamento::id))
                 .flatMap(planejamento -> planejamento.filasPorDrone().getOrDefault(droneId, List.of()).stream())
                 .toList();
+    }
+
+    private static int ordemDaPrioridade(Prioridade prioridade) {
+        return switch (prioridade) {
+            case ALTA -> 0;
+            case MEDIA -> 1;
+            case BAIXA -> 2;
+        };
     }
 }

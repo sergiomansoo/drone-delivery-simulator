@@ -5,6 +5,7 @@ import br.com.dti.drones.domain.EstadoDrone;
 import br.com.dti.drones.domain.Pedido;
 import br.com.dti.drones.domain.Planejamento;
 import br.com.dti.drones.domain.Point;
+import br.com.dti.drones.domain.StatusViagem;
 import br.com.dti.drones.domain.Viagem;
 import br.com.dti.drones.exception.ApiException;
 import br.com.dti.drones.repository.InMemoryStore;
@@ -29,6 +30,7 @@ public class SimulationService {
     private final Clock clock;
     private final ReentrantLock lock = new ReentrantLock();
     private final Map<Long, DroneRuntime> runtimes = new HashMap<>();
+    private final Map<Long, StatusViagem> statusPorViagem = new HashMap<>();
 
     public SimulationService(InMemoryStore store, SimulationScheduler scheduler,
                              SimulationProperties properties, Clock clock) {
@@ -50,6 +52,8 @@ public class SimulationService {
     public void registrarPlanejamento(Planejamento planejamento) {
         lock.lock();
         try {
+            planejamento.viagens().forEach(viagem ->
+                    statusPorViagem.putIfAbsent(viagem.id(), StatusViagem.PLANEJADA));
             planejamento.filasPorDrone().forEach((droneId, viagemIds) -> {
                 DroneRuntime atual = runtimes.computeIfAbsent(droneId, DroneRuntime::idle);
                 runtimes.put(droneId, atual.comViagensAdicionadas(viagemIds));
@@ -101,6 +105,15 @@ public class SimulationService {
         }
     }
 
+    public StatusViagem statusDaViagem(long viagemId) {
+        lock.lock();
+        try {
+            return statusPorViagem.getOrDefault(viagemId, StatusViagem.PLANEJADA);
+        } finally {
+            lock.unlock();
+        }
+    }
+
     private void iniciarSePronto(long droneId, boolean erroQuandoNaoPronto) {
         DroneRuntime runtime = runtimes.computeIfAbsent(droneId, DroneRuntime::idle);
         if (runtime.estado() != EstadoDrone.IDLE) {
@@ -122,6 +135,7 @@ public class SimulationService {
         List<Long> restantes = List.copyOf(runtime.viagensPendentes().subList(1, runtime.viagensPendentes().size()));
         Duration atraso = properties.carregamento();
         Instant proxima = proximaTransicao(atraso);
+        statusPorViagem.put(viagemId, StatusViagem.EM_EXECUCAO);
         runtimes.put(droneId, new DroneRuntime(droneId, EstadoDrone.CARREGANDO, viagemId,
                 0, null, proxima, runtime.viagensConcluidas(), restantes));
         agendar(atraso, new EventoSimulacao(droneId, viagemId, 0, TipoEventoSimulacao.FIM_CARREGAMENTO));
@@ -146,7 +160,7 @@ public class SimulationService {
                 case FIM_CARREGAMENTO -> finalizarCarregamento(runtime, viagem);
                 case CHEGADA_PEDIDO -> chegarAoPedido(runtime, viagem, evento.indicePedido());
                 case FIM_ENTREGA -> finalizarEntrega(runtime, viagem, evento.indicePedido());
-                case CHEGADA_BASE -> chegarBase(runtime);
+                case CHEGADA_BASE -> chegarBase(runtime, viagem);
             }
         } finally {
             lock.unlock();
@@ -211,7 +225,8 @@ public class SimulationService {
                 TipoEventoSimulacao.CHEGADA_BASE));
     }
 
-    private void chegarBase(DroneRuntime runtime) {
+    private void chegarBase(DroneRuntime runtime, Viagem viagem) {
+        statusPorViagem.put(viagem.id(), StatusViagem.CONCLUIDA);
         runtimes.put(runtime.droneId(), new DroneRuntime(runtime.droneId(), EstadoDrone.IDLE,
                 null, 0, null, null, runtime.viagensConcluidas() + 1, runtime.viagensPendentes()));
     }

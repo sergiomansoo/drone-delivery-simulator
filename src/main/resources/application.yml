@@ -2,3 +2,4 @@ simulacao:
   carregamento-segundos: 5
   entrega-segundos: 3
   velocidade-km-por-segundo: 1.0
+  recarga-percentual-por-segundo: 10.0
