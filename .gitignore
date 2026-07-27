@@ -1,6 +1,12 @@
 .tooling/
+.worktrees/
 target/
 tmp/
 .idea/
 *.iml
+backend/target/
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/.env
 
