@@ -5,7 +5,9 @@ import br.com.dti.drones.domain.Pedido;
 import br.com.dti.drones.domain.Planejamento;
 import br.com.dti.drones.domain.Point;
 import br.com.dti.drones.domain.Prioridade;
+import br.com.dti.drones.domain.RotaViagem;
 import br.com.dti.drones.domain.Viagem;
+import br.com.dti.drones.exception.RotaBloqueadaException;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -22,24 +24,31 @@ public final class PlanningAlgorithm {
     public static final double EPSILON = 1e-9;
     private static final Point BASE = new Point(0.0, 0.0);
 
-    public Planejamento plan(long planejamentoId, List<Pedido> pendentes, List<Drone> frota, LongSupplier proximoIdViagem) {
+    public Planejamento plan(long planejamentoId, List<Pedido> pendentes, List<Drone> frota,
+                             LongSupplier proximoIdViagem) {
+        return plan(planejamentoId, pendentes, frota, proximoIdViagem, new PlanejadorRotaSegura(List.of()));
+    }
+
+    public Planejamento plan(long planejamentoId, List<Pedido> pendentes, List<Drone> frota,
+                             LongSupplier proximoIdViagem, PlanejadorRotaSegura roteador) {
         List<Pedido> ordenados = List.copyOf(pendentes);
         List<TripBuilder> abertas = new ArrayList<>();
 
         for (Pedido pedido : ordenados) {
             Candidate melhor = abertas.stream()
-                    .map(viagem -> melhorInsercao(viagem, pedido, frota))
+                    .map(viagem -> melhorInsercao(viagem, pedido, frota, roteador))
                     .flatMap(Optional::stream)
                     .min(this::compareCandidates)
                     .orElse(null);
             if (melhor == null) {
                 List<Pedido> rota = List.of(pedido);
-                if (compatibleDrones(rota, pedido.pesoKg(), frota).isEmpty()) {
-                    throw new IllegalStateException("pedido individualmente inviável");
+                RotaViagem rotaSegura = roteador.calcularViagem(rota);
+                if (compatibleDrones(rotaSegura, pedido.pesoKg(), frota).isEmpty()) {
+                    throw new IllegalStateException("pedido individualmente inviavel");
                 }
-                abertas.add(new TripBuilder(proximoIdViagem.getAsLong(), rota));
+                abertas.add(new TripBuilder(proximoIdViagem.getAsLong(), rota, rotaSegura));
             } else {
-                melhor.viagem().replaceWith(melhor.rota());
+                melhor.viagem().replaceWith(melhor.rota(), melhor.rotaSegura());
             }
         }
 
@@ -60,23 +69,31 @@ public final class PlanningAlgorithm {
         return total + distance(anterior, BASE);
     }
 
-    private Optional<Candidate> melhorInsercao(TripBuilder viagem, Pedido pedido, List<Drone> frota) {
+    private Optional<Candidate> melhorInsercao(TripBuilder viagem, Pedido pedido, List<Drone> frota,
+                                               PlanejadorRotaSegura roteador) {
         List<Candidate> candidatas = new ArrayList<>();
         for (int indice = 0; indice <= viagem.rota().size(); indice++) {
             List<Pedido> rota = new ArrayList<>(viagem.rota());
             rota.add(indice, pedido);
             double novoPeso = viagem.pesoTotal() + pedido.pesoKg();
-            double novaDistancia = totalDistance(rota);
-            List<Drone> compativeis = compatibleDrones(rota, novoPeso, frota);
-            if (!compativeis.isEmpty()) {
-                double menorSobra = compativeis.stream().mapToDouble(drone -> drone.capacidadeKg() - novoPeso).min().orElseThrow();
-                candidatas.add(new Candidate(viagem, List.copyOf(rota), menorSobra, novaDistancia - viagem.distanciaTotal()));
+            try {
+                RotaViagem rotaSegura = roteador.calcularViagem(rota);
+                List<Drone> compativeis = compatibleDrones(rotaSegura, novoPeso, frota);
+                if (!compativeis.isEmpty()) {
+                    double menorSobra = compativeis.stream()
+                            .mapToDouble(drone -> drone.capacidadeKg() - novoPeso).min().orElseThrow();
+                    candidatas.add(new Candidate(viagem, List.copyOf(rota), rotaSegura, menorSobra,
+                            rotaSegura.distanciaTotalKm() - viagem.distanciaTotal()));
+                }
+            } catch (RotaBloqueadaException ignored) {
+                // Esta insercao nao e possivel; as demais posicoes continuam candidatas.
             }
         }
         return candidatas.stream().min(this::comparePositionCandidates);
     }
 
-    private Planejamento atribuirDrones(long planejamentoId, List<Pedido> pendentes, List<TripBuilder> abertas, List<Drone> frota) {
+    private Planejamento atribuirDrones(long planejamentoId, List<Pedido> pendentes, List<TripBuilder> abertas,
+                                        List<Drone> frota) {
         Map<Long, Integer> quantidadePorDrone = new HashMap<>();
         Map<Long, List<Long>> filas = new TreeMap<>();
         frota.stream().sorted(Comparator.comparingLong(Drone::id)).forEach(drone -> {
@@ -86,7 +103,7 @@ public final class PlanningAlgorithm {
 
         List<Viagem> viagens = new ArrayList<>();
         abertas.stream().sorted(Comparator.comparingLong(TripBuilder::id)).forEach(aberta -> {
-            List<Drone> compativeis = compatibleDrones(aberta.rota(), aberta.pesoTotal(), frota);
+            List<Drone> compativeis = compatibleDrones(aberta.rotaSegura(), aberta.pesoTotal(), frota);
             Drone escolhido = compativeis.stream().min((primeiro, segundo) -> {
                 int comparacao = Integer.compare(quantidadePorDrone.get(primeiro.id()), quantidadePorDrone.get(segundo.id()));
                 if (comparacao != 0) return comparacao;
@@ -95,10 +112,11 @@ public final class PlanningAlgorithm {
                 comparacao = compareDouble(primeiro.alcanceKm() - aberta.distanciaTotal(), segundo.alcanceKm() - aberta.distanciaTotal());
                 if (comparacao != 0) return comparacao;
                 return Long.compare(primeiro.id(), segundo.id());
-            }).orElseThrow(() -> new IllegalStateException("viagem sem drone compatível"));
+            }).orElseThrow(() -> new IllegalStateException("viagem sem drone compativel"));
             quantidadePorDrone.compute(escolhido.id(), (id, quantidade) -> quantidade + 1);
             filas.get(escolhido.id()).add(aberta.id());
-            viagens.add(new Viagem(aberta.id(), escolhido.id(), aberta.rota(), aberta.pesoTotal(), aberta.distanciaTotal()));
+            viagens.add(new Viagem(aberta.id(), escolhido.id(), aberta.rota(), aberta.pesoTotal(),
+                    aberta.distanciaTotal(), aberta.rotaSegura()));
         });
 
         Map<Long, List<Long>> filasImutaveis = new LinkedHashMap<>();
@@ -106,8 +124,8 @@ public final class PlanningAlgorithm {
         return new Planejamento(planejamentoId, pendentes.stream().map(Pedido::id).toList(), viagens, filasImutaveis);
     }
 
-    private List<Drone> compatibleDrones(List<Pedido> rota, double peso, List<Drone> frota) {
-        double distancia = totalDistance(rota);
+    private List<Drone> compatibleDrones(RotaViagem rota, double peso, List<Drone> frota) {
+        double distancia = rota.distanciaTotalKm();
         return frota.stream()
                 .filter(drone -> peso <= drone.capacidadeKg() + EPSILON && distancia <= drone.alcanceKm() + EPSILON)
                 .toList();
@@ -158,22 +176,29 @@ public final class PlanningAlgorithm {
         return Double.compare(primeiro, segundo);
     }
 
-    private record Candidate(TripBuilder viagem, List<Pedido> rota, double sobraCapacidade, double acrescimoDistancia) {
+    private record Candidate(TripBuilder viagem, List<Pedido> rota, RotaViagem rotaSegura,
+                             double sobraCapacidade, double acrescimoDistancia) {
     }
 
     private static final class TripBuilder {
         private final long id;
         private List<Pedido> rota;
+        private RotaViagem rotaSegura;
 
-        private TripBuilder(long id, List<Pedido> rota) {
+        private TripBuilder(long id, List<Pedido> rota, RotaViagem rotaSegura) {
             this.id = id;
             this.rota = List.copyOf(rota);
+            this.rotaSegura = rotaSegura;
         }
 
         long id() { return id; }
         List<Pedido> rota() { return rota; }
+        RotaViagem rotaSegura() { return rotaSegura; }
         double pesoTotal() { return rota.stream().mapToDouble(Pedido::pesoKg).sum(); }
-        double distanciaTotal() { return totalDistance(rota); }
-        void replaceWith(List<Pedido> novaRota) { rota = List.copyOf(novaRota); }
+        double distanciaTotal() { return rotaSegura.distanciaTotalKm(); }
+        void replaceWith(List<Pedido> novaRota, RotaViagem novaRotaSegura) {
+            rota = List.copyOf(novaRota);
+            rotaSegura = novaRotaSegura;
+        }
     }
 }

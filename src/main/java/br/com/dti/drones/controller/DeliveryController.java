@@ -46,6 +46,27 @@ public class DeliveryController {
                 .toList();
     }
 
+    @PostMapping("/zonas-exclusao")
+    @Operation(summary = "Cadastra uma zona circular de exclusao aerea")
+    public ResponseEntity<ApiModels.ZonaExclusaoResponse> criarZonaExclusao(
+            @Valid @RequestBody ApiModels.ZonaExclusaoRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiModels.ZonaExclusaoResponse.from(
+                service.criarZona(request.x(), request.y(), request.raioKm())));
+    }
+
+    @GetMapping("/zonas-exclusao")
+    @Operation(summary = "Lista as zonas de exclusao aerea")
+    public List<ApiModels.ZonaExclusaoResponse> listarZonasExclusao() {
+        return service.listarZonas().stream().map(ApiModels.ZonaExclusaoResponse::from).toList();
+    }
+
+    @DeleteMapping("/zonas-exclusao/{id}")
+    @Operation(summary = "Remove uma zona de exclusao aerea")
+    public ResponseEntity<Void> removerZonaExclusao(@PathVariable long id) {
+        service.removerZona(id);
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/pedidos")
     @Operation(summary = "Cadastra um pedido viável para a frota atual")
     public ResponseEntity<ApiModels.PedidoResponse> criarPedido(@Valid @RequestBody ApiModels.PedidoRequest request) {

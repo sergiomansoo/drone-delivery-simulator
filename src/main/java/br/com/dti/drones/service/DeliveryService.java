@@ -1,6 +1,7 @@
 package br.com.dti.drones.service;
 
 import br.com.dti.drones.algorithm.PlanningAlgorithm;
+import br.com.dti.drones.algorithm.PlanejadorRotaSegura;
 import br.com.dti.drones.domain.Drone;
 import br.com.dti.drones.domain.Pedido;
 import br.com.dti.drones.domain.Planejamento;
@@ -9,29 +10,37 @@ import br.com.dti.drones.domain.Prioridade;
 import br.com.dti.drones.domain.StatusPedido;
 import br.com.dti.drones.domain.Viagem;
 import br.com.dti.drones.domain.ViagemConsulta;
+import br.com.dti.drones.domain.ZonaExclusao;
 import br.com.dti.drones.exception.ApiException;
+import br.com.dti.drones.exception.RotaBloqueadaException;
 import br.com.dti.drones.repository.InMemoryStore;
 import br.com.dti.drones.simulation.SimulationProperties;
 import br.com.dti.drones.simulation.SimulationService;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.locks.Lock;
 
 @Service
 public class DeliveryService {
+    private static final Point BASE = new Point(0.0, 0.0);
+
     private final InMemoryStore store;
     private final SimulationService simulationService;
     private final SimulationProperties simulationProperties;
+    private final Clock clock;
     private final PlanningAlgorithm algorithm = new PlanningAlgorithm();
 
     public DeliveryService(InMemoryStore store, SimulationService simulationService,
-                           SimulationProperties simulationProperties) {
+                           SimulationProperties simulationProperties, Clock clock) {
         this.store = store;
         this.simulationService = simulationService;
         this.simulationProperties = simulationProperties;
+        this.clock = clock;
     }
 
     public Drone criarDrone(double capacidadeKg, double alcanceKm) {
@@ -42,6 +51,33 @@ public class DeliveryService {
 
     public List<Drone> listarDrones() {
         return store.drones();
+    }
+
+    public ZonaExclusao criarZona(double x, double y, double raioKm) {
+        ZonaExclusao zona = new ZonaExclusao(store.nextZonaId(), new Point(x, y), raioKm);
+        if (zona.contem(BASE, PlanejadorRotaSegura.MARGEM_SEGURANCA_KM + PlanningAlgorithm.EPSILON)) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "BASE_EM_ZONA_EXCLUSA",
+                    "A zona de exclusao nao pode conter a base.");
+        }
+        boolean contemDestinoAtivo = store.pedidos().stream()
+                .filter(pedido -> pedido.status() != StatusPedido.ENTREGUE)
+                .anyMatch(pedido -> zona.contem(pedido.destino(),
+                        PlanejadorRotaSegura.MARGEM_SEGURANCA_KM + PlanningAlgorithm.EPSILON));
+        if (contemDestinoAtivo) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "ZONA_CONTEM_DESTINO_ATIVO",
+                    "A zona de exclusao nao pode conter o destino de um pedido ativo.");
+        }
+        return store.save(zona);
+    }
+
+    public List<ZonaExclusao> listarZonas() {
+        return store.zonas();
+    }
+
+    public void removerZona(long id) {
+        if (!store.deleteZona(id)) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "ZONA_NAO_ENCONTRADA", "Zona de exclusao nao encontrada.");
+        }
     }
 
     public List<Pedido> listarFilaDeEntrega() {
@@ -63,8 +99,19 @@ public class DeliveryService {
     }
 
     public Pedido criarPedido(double x, double y, double pesoKg, Prioridade prioridade) {
-        Pedido pedido = new Pedido(store.nextPedidoId(), new Point(x, y), pesoKg, prioridade, StatusPedido.PENDENTE);
-        double idaERetorno = PlanningAlgorithm.totalDistance(List.of(pedido));
+        Pedido pedido = new Pedido(store.nextPedidoId(), new Point(x, y), pesoKg, prioridade, StatusPedido.PENDENTE,
+                Instant.now(clock));
+        PlanejadorRotaSegura roteador = new PlanejadorRotaSegura(store.zonas());
+        if (!roteador.pontoSeguro(pedido.destino())) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "DESTINO_EM_ZONA_EXCLUSA",
+                    "O destino do pedido esta em uma zona de exclusao aerea.");
+        }
+        double idaERetorno;
+        try {
+            idaERetorno = roteador.calcularViagem(List.of(pedido)).distanciaTotalKm();
+        } catch (RotaBloqueadaException exception) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "ROTA_BLOQUEADA", exception.getMessage());
+        }
         boolean viavel = store.drones().stream().anyMatch(drone ->
                 pedido.pesoKg() <= drone.capacidadeKg() + PlanningAlgorithm.EPSILON
                         && idaERetorno <= drone.alcanceKm() + PlanningAlgorithm.EPSILON);
@@ -89,8 +136,14 @@ public class DeliveryService {
             if (lote.isEmpty()) {
                 throw new ApiException(HttpStatus.CONFLICT, "SEM_PEDIDOS_PENDENTES", "Não existem pedidos pendentes para planejar.");
             }
-            Planejamento calculado = algorithm.plan(store.nextPlanejamentoId(), lote, store.drones(), store::nextViagemId)
-                    .comPedidosPlanejados();
+            PlanejadorRotaSegura roteador = new PlanejadorRotaSegura(List.copyOf(store.zonas()));
+            Planejamento calculado;
+            try {
+                calculado = algorithm.plan(store.nextPlanejamentoId(), lote, store.drones(), store::nextViagemId, roteador)
+                        .comPedidosPlanejados();
+            } catch (RotaBloqueadaException exception) {
+                throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "ROTA_BLOQUEADA", exception.getMessage());
+            }
             Planejamento publicado = store.publish(calculado);
             simulationService.registrarPlanejamento(publicado);
             return publicado;

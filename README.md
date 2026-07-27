@@ -38,8 +38,14 @@ mvn test
 | --- | --- | --- |
 | `POST` | `/drones` | Cadastra um drone. |
 | `GET` | `/drones` | Lista a frota e suas filas de viagens. |
+| `POST` | `/zonas-exclusao` | Cadastra uma zona circular de exclusão aérea. |
+| `GET` | `/zonas-exclusao` | Lista as zonas de exclusão cadastradas. |
+| `DELETE` | `/zonas-exclusao/{id}` | Remove uma zona para planejamentos futuros. |
 | `POST` | `/pedidos` | Cadastra um pedido viável para a frota atual. |
 | `GET` | `/pedidos` | Lista os pedidos e seus estados. |
+| `GET` | `/fila-entregas` | Lista pedidos pendentes por prioridade e ordem de chegada. |
+| `GET` | `/viagens` | Lista viagens planejadas com status operacional. |
+| `GET` | `/viagens/{id}` | Consulta uma viagem, seus pedidos atuais, drone, peso, distância, bateria e tempos estimados. |
 | `POST` | `/planejamentos` | Cria um planejamento em lote para pedidos pendentes. |
 | `GET` | `/planejamentos/{id}` | Consulta um planejamento já criado. |
 | `GET` | `/drones/status` | Mostra o estado operacional, a viagem atual e a próxima transição. |
@@ -126,21 +132,33 @@ Resposta resumida:
 - Cada requisição aceita em `POST /pedidos` cria um pedido independente, inclusive quando os dados são idênticos.
 - Valores numéricos usam tolerância `EPSILON = 1e-9` nas comparações de capacidade e alcance.
 
+### Zonas de exclusão aérea
+
+Uma zona é um círculo 2D fechado, cadastrado por centro e raio. O sistema mantém margem de segurança de 0,05 km: tocar a borda efetiva já exige desvio. Ao planejar, cada trecho da viagem é direto quando seguro ou recebe uma polilinha calculada por A* em malha adaptativa.
+
+Uma zona não pode conter a base nem o destino de pedido ainda ativo. As rotas aprovadas ficam gravadas na viagem, com seus waypoints em `trechos`; assim, distância, bateria e tempos usam o mesmo desvio. Zonas criadas ou removidas não alteram viagens que já foram planejadas.
+
+Exemplo: uma zona `{ "x": 5, "y": 0, "raioKm": 1 }` faz um voo da base até `(10,0)` contornar o círculo. A consulta da viagem mostra os pontos do desvio e uma distância maior que a linha reta.
+
 ## Planejamento e algoritmo
 
 O planejamento é disparado sob demanda por `POST /planejamentos` e captura um lote imutável de pedidos `PENDENTE`. Pedidos incluídos com sucesso passam para `PLANEJADO`; pedidos cadastrados durante o processamento permanecem para a próxima execução.
 
-O algoritmo tem as seguintes etapas:
+O algoritmo recebe os pedidos na ordem da fila de entrega e tem as seguintes etapas:
 
-1. Ordena os pedidos por peso decrescente e, em empate, por ID crescente.
+1. A fila ordena os pedidos `PENDENTE` por `ALTA`, `MEDIA`, `BAIXA`; em empate, usa o horário de criação e depois o ID.
 2. Para cada pedido, tenta todas as posições de todas as viagens abertas usando inserção mais barata.
 3. Descarta uma inserção se o novo peso ou a rota completa não forem suportados por pelo menos um drone.
 4. Escolhe a viagem pelo Best Fit: menor sobra de capacidade entre os drones compatíveis, depois menor acréscimo de distância e menor ID da viagem.
 5. Depois de formar os grupos, atribui drones às viagens em ordem de criação: menor fila, menor sobra de capacidade, menor sobra de alcance e menor ID.
 
-A prioridade **não** interfere na ordenação nem cria uma viagem extra. Ela só decide empates reais entre posições de rota equivalentes; em seguida, IDs tornam o resultado determinístico.
+A prioridade ordena os pedidos pendentes que entram no próximo planejamento. Durante a escolha entre posições de rota equivalentes, ela continua decidindo empates reais; em seguida, IDs tornam o resultado determinístico.
 
-O método é uma heurística Best Fit Decreasing com inserção mais barata. Ele tenta reduzir a quantidade de viagens, mas **não garante o mínimo global matemático**, nem a menor distância global ou o menor tempo total.
+O método é uma heurística Best Fit com inserção mais barata, alimentada pela fila priorizada. Ele tenta reduzir a quantidade de viagens, mas **não garante o mínimo global matemático**, nem a menor distância global ou o menor tempo total.
+
+### Fila de entrega
+
+`GET /fila-entregas` mostra somente os pedidos ainda `PENDENTE`, na ordem em que serão considerados no próximo planejamento: prioridade `ALTA`, `MEDIA`, `BAIXA`, depois horário de chegada e ID. A prioridade dá preferência ao pedido antes de ele ser planejado; ela não interrompe drones em voo, não altera viagens já publicadas e não impede o lançamento manual de uma viagem específica.
 
 ## Simulação automática em tempo real
 
@@ -154,12 +172,18 @@ O lançamento é intencional e pode acontecer no momento escolhido pelo usuário
 Depois do lançamento, a aplicação controla as transições automaticamente por um único agendador Spring:
 
 ```text
-IDLE → CARREGANDO → EM_VOO → ENTREGANDO → RETORNANDO → IDLE
+IDLE → CARREGANDO → EM_VOO → ENTREGANDO → RETORNANDO → RECARREGANDO → IDLE
 ```
 
-Os tempos iniciais estão em `src/main/resources/application.yml`: carregamento de 5 s, entrega de 3 s e velocidade de 1,0 km/s. Cada trecho de voo usa distância euclidiana dividida pela velocidade. O projeto não usa `Thread.sleep` nem cria uma thread por drone; as tarefas são agendadas em uma única fila, enquanto um lock protege o estado quando um endpoint e um evento automático ocorrem ao mesmo tempo.
+Os tempos iniciais estão em `src/main/resources/application.yml`: carregamento de 5 s, entrega de 3 s, velocidade de 1,0 km/s e recarga de 10% por segundo. Cada trecho de voo usa a distância segura persistida na rota, dividida pela velocidade. O projeto não usa `Thread.sleep` nem cria uma thread por drone; as tarefas são agendadas em uma única fila, enquanto um lock protege o estado quando um endpoint e um evento automático ocorrem ao mesmo tempo.
 
-Ao terminar uma viagem e retornar à base, o drone volta a `IDLE`, mas a próxima viagem continua aguardando novo comando manual. Assim, o usuário controla o lançamento da frota, mas não precisa alterar cada estado manualmente.
+Cada drone inicia com 100% de bateria. Ao chegar ao destino de um trecho, sua bateria diminui em `distância do trecho / alcance do drone × 100`; carregamento e entrega não consomem bateria. A viagem só é iniciada se a carga atual cobrir seu percurso completo, e `GET /viagens` informa essa estimativa em `bateriaNecessariaPercentual`.
+
+As consultas de viagem também retornam tempos em segundos, assumindo o lançamento com bateria cheia: `tempoEstimadoEntrega` vai do lançamento ao retorno à base; `tempoCicloCompleto` acrescenta a recarga necessária para o drone voltar a 100%.
+
+Ao terminar uma viagem e retornar à base, ela passa para `CONCLUIDA`. Se o drone não estiver totalmente carregado, fica em `RECARREGANDO` até voltar a 100%; somente então ele retorna a `IDLE`. Uma rota com distância zero permanece `IDLE` diretamente. Em nenhum caso a próxima viagem é iniciada automaticamente: ela continua aguardando novo comando manual.
+
+As viagens podem ser consultadas por `GET /viagens` ou `GET /viagens/{id}`. Elas passam por `PLANEJADA`, `EM_EXECUCAO` e `CONCLUIDA`; uma viagem só é concluída depois do retorno do drone à base.
 
 Os pedidos evoluem assim:
 
@@ -191,16 +215,15 @@ Os erros têm formato consistente:
 }
 ```
 
-Os principais status são `400` para entrada estruturalmente inválida, `404` para planejamento inexistente, `409` para conflito de planejamento e `422` para pedido válido, mas inviável operacionalmente.
+Os principais status são `400` para entrada estruturalmente inválida, `404` para recurso inexistente, `409` para conflito operacional (por exemplo, drone ocupado ou bateria insuficiente) e `422` para pedido válido, mas inviável operacionalmente.
 
 ## Armazenamento e itens fora do escopo
 
-Todos os dados ficam somente em memória e são perdidos ao reiniciar a aplicação. O projeto não implementa banco de dados, JPA, autenticação, atualização/remoção de recursos, frontend, dashboard, bateria, recarga automática, obstáculos, A*, WebSocket ou otimização exata.
+Todos os dados ficam somente em memória e são perdidos ao reiniciar a aplicação. O projeto não implementa banco de dados, JPA, autenticação, frontend, dashboard, polígonos, altitude, obstáculos móveis, WebSocket ou otimização exata.
 
 ## Evoluções futuras
 
 - Persistência em banco de dados.
-- Bateria, consumo por quilômetro e recarga automática.
-- Obstáculos, zonas de exclusão e cálculo de rotas avançado.
+- Zonas poligonais, altitude e obstáculos móveis.
 - Métricas e uma interface de acompanhamento em tempo real.
 - Otimização exata para cenários de menor escala.
