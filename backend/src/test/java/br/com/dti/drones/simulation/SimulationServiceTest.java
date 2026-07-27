@@ -7,6 +7,7 @@ import br.com.dti.drones.domain.Pedido;
 import br.com.dti.drones.domain.Planejamento;
 import br.com.dti.drones.domain.Point;
 import br.com.dti.drones.domain.Prioridade;
+import br.com.dti.drones.domain.RelatorioOperacional;
 import br.com.dti.drones.domain.RotaViagem;
 import br.com.dti.drones.domain.StatusPedido;
 import br.com.dti.drones.domain.StatusViagem;
@@ -172,6 +173,88 @@ class SimulationServiceTest {
     }
 
     @Test
+    void returnsEmptyOperationalIndicatorsBeforeAnyTripIsConcluded() {
+        RelatorioOperacional relatorio = deliveryService.gerarRelatorioOperacional();
+
+        assertThat(relatorio.tempoMedioPorEntrega()).isNull();
+        assertThat(relatorio.droneMaisEficiente()).isNull();
+    }
+
+    @Test
+    void calculatesWeightedAverageAndChoosesDroneWithLowestAverageDeliveryTime() {
+        registrarDrone(1, 10, 50);
+        registrarDrone(2, 10, 50);
+        Pedido pedidoDroneUm = salvarPedido(1, 1, 0, 1);
+        Pedido primeiroPedidoDroneDois = salvarPedido(2, 1, 0, 1);
+        Pedido segundoPedidoDroneDois = salvarPedido(3, 2, 0, 1);
+        publicarPlano(1,
+                List.of(
+                        criarViagem(1, 1, List.of(pedidoDroneUm)),
+                        criarViagem(2, 2, List.of(primeiroPedidoDroneDois, segundoPedidoDroneDois))),
+                Map.of(1L, List.of(1L), 2L, List.of(2L)));
+
+        simulation.iniciarTodos();
+        executarTodosEventosAgendados();
+
+        RelatorioOperacional relatorio = deliveryService.gerarRelatorioOperacional();
+
+        assertThat(relatorio.tempoMedioPorEntrega()).isEqualTo(25.0 / 3.0);
+        assertThat(relatorio.droneMaisEficiente())
+                .extracting(RelatorioOperacional.DroneMaisEficiente::droneId,
+                        RelatorioOperacional.DroneMaisEficiente::entregasConcluidas,
+                        RelatorioOperacional.DroneMaisEficiente::tempoMedioPorEntrega)
+                .containsExactly(2L, 2L, 7.5);
+    }
+
+    @Test
+    void breaksOperationalEfficiencyTiesByDeliveriesThenDroneId() {
+        registrarDrone(1, 10, 50);
+        registrarDrone(2, 10, 50);
+        Pedido pedidoDroneUm = salvarPedido(1, 1, 0, 1);
+        Pedido primeiroPedidoDroneDois = salvarPedido(2, 3, 0, 1);
+        Pedido segundoPedidoDroneDois = salvarPedido(3, -1.5, 0, 1);
+        publicarPlano(1,
+                List.of(
+                        criarViagem(1, 1, List.of(pedidoDroneUm)),
+                        criarViagem(2, 2, List.of(primeiroPedidoDroneDois, segundoPedidoDroneDois))),
+                Map.of(1L, List.of(1L), 2L, List.of(2L)));
+
+        simulation.iniciarTodos();
+        executarTodosEventosAgendados();
+
+        RelatorioOperacional relatorio = deliveryService.gerarRelatorioOperacional();
+
+        assertThat(relatorio.droneMaisEficiente())
+                .extracting(RelatorioOperacional.DroneMaisEficiente::droneId,
+                        RelatorioOperacional.DroneMaisEficiente::entregasConcluidas,
+                        RelatorioOperacional.DroneMaisEficiente::tempoMedioPorEntrega)
+                .containsExactly(2L, 2L, 10.0);
+
+    }
+
+    @Test
+    void breaksRemainingOperationalEfficiencyTiesByLowestDroneId() {
+        registrarDrone(1, 10, 50);
+        registrarDrone(2, 10, 50);
+        Pedido pedidoDroneUm = salvarPedido(1, 1, 0, 1);
+        Pedido pedidoDroneDois = salvarPedido(2, 1, 0, 1);
+        publicarPlano(1,
+                List.of(
+                        criarViagem(1, 1, List.of(pedidoDroneUm)),
+                        criarViagem(2, 2, List.of(pedidoDroneDois))),
+                Map.of(1L, List.of(1L), 2L, List.of(2L)));
+
+        simulation.iniciarTodos();
+        executarTodosEventosAgendados();
+
+        RelatorioOperacional relatorio = deliveryService.gerarRelatorioOperacional();
+
+        assertThat(relatorio.droneMaisEficiente())
+                .extracting(RelatorioOperacional.DroneMaisEficiente::droneId)
+                .isEqualTo(1L);
+    }
+
+    @Test
     void usesThePersistedDetourForFlightDurationAndBatteryConsumption() {
         registrarDrone(1, 10, 50);
         Pedido pedido = salvarPedido(1, 5, 0, 1);
@@ -231,6 +314,12 @@ class SimulationServiceTest {
 
     private TrechoRota trecho(Point origem, Point destino, List<Point> pontos) {
         return new TrechoRota(origem, destino, pontos, TrechoRota.distanciaDosPontos(pontos));
+    }
+
+    private void executarTodosEventosAgendados() {
+        while (scheduler.size() > 0) {
+            scheduler.runNext();
+        }
     }
 
     private void publicarPlano(long id, List<Viagem> viagens, Map<Long, List<Long>> filas) {

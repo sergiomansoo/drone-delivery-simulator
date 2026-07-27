@@ -95,6 +95,12 @@ public class DeliveryController {
         return service.listarViagens().stream().map(ApiModels.ViagemConsultaResponse::from).toList();
     }
 
+    @GetMapping("/relatorio/operacional")
+    @Operation(summary = "Consulta o tempo médio estimado por entrega e o drone mais eficiente")
+    public ApiModels.RelatorioOperacionalResponse relatorioOperacional() {
+        return ApiModels.RelatorioOperacionalResponse.from(service.gerarRelatorioOperacional());
+    }
+
     @GetMapping("/viagens/{id}")
     @Operation(summary = "Consulta uma viagem planejada")
     @ApiResponses({

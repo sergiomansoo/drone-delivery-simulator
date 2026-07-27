@@ -98,6 +98,14 @@ class SimulationApiTest {
     }
 
     @Test
+    void returnsEmptyOperationalReportBeforeAnyTripIsConcluded() throws Exception {
+        mockMvc.perform(get("/relatorio/operacional"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tempoMedioPorEntrega").doesNotExist())
+                .andExpect(jsonPath("$.droneMaisEficiente").doesNotExist());
+    }
+
+    @Test
     void listsTheDeliveryQueueByPriorityAndRemovesOrdersAfterPlanning() throws Exception {
         createDrone(10, 50);
         createOrder(1, 0, 1, "BAIXA");

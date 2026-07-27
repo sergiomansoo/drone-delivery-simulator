@@ -7,7 +7,9 @@ import br.com.dti.drones.domain.Pedido;
 import br.com.dti.drones.domain.Planejamento;
 import br.com.dti.drones.domain.Point;
 import br.com.dti.drones.domain.Prioridade;
+import br.com.dti.drones.domain.RelatorioOperacional;
 import br.com.dti.drones.domain.StatusPedido;
+import br.com.dti.drones.domain.StatusViagem;
 import br.com.dti.drones.domain.Viagem;
 import br.com.dti.drones.domain.ViagemConsulta;
 import br.com.dti.drones.domain.ZonaExclusao;
@@ -23,6 +25,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.locks.Lock;
 
 @Service
@@ -90,6 +94,33 @@ public class DeliveryService {
 
     public List<ViagemConsulta> listarViagens() {
         return store.viagens().stream().map(this::consultaDaViagem).toList();
+    }
+
+    public RelatorioOperacional gerarRelatorioOperacional() {
+        List<ViagemConsulta> concluidas = store.viagens().stream()
+                .map(this::consultaDaViagem)
+                .filter(consulta -> consulta.status() == StatusViagem.CONCLUIDA)
+                .toList();
+        long totalEntregas = concluidas.stream().mapToLong(consulta -> consulta.pedidos().size()).sum();
+        if (totalEntregas == 0) {
+            return new RelatorioOperacional(null, null);
+        }
+
+        Map<Long, ResumoDrone> resumosPorDrone = new HashMap<>();
+        double tempoTotal = 0.0;
+        for (ViagemConsulta consulta : concluidas) {
+            long droneId = consulta.viagem().droneId();
+            long entregas = consulta.pedidos().size();
+            tempoTotal += consulta.tempoEstimadoEntrega();
+            resumosPorDrone.computeIfAbsent(droneId, ResumoDrone::new)
+                    .adicionar(consulta.tempoEstimadoEntrega(), entregas);
+        }
+
+        RelatorioOperacional.DroneMaisEficiente maisEficiente = resumosPorDrone.values().stream()
+                .map(ResumoDrone::comoIndicador)
+                .min(this::compararEficiencia)
+                .orElseThrow();
+        return new RelatorioOperacional(tempoTotal / totalEntregas, maisEficiente);
     }
 
     public ViagemConsulta buscarViagem(long id) {
@@ -186,5 +217,45 @@ public class DeliveryService {
 
     private double emSegundos(Duration duracao) {
         return duracao.toMillis() / 1_000.0;
+    }
+
+    private int compararEficiencia(RelatorioOperacional.DroneMaisEficiente primeiro,
+                                   RelatorioOperacional.DroneMaisEficiente segundo) {
+        int comparacao = compararDouble(primeiro.tempoMedioPorEntrega(), segundo.tempoMedioPorEntrega());
+        if (comparacao != 0) {
+            return comparacao;
+        }
+        comparacao = Long.compare(segundo.entregasConcluidas(), primeiro.entregasConcluidas());
+        if (comparacao != 0) {
+            return comparacao;
+        }
+        return Long.compare(primeiro.droneId(), segundo.droneId());
+    }
+
+    private int compararDouble(double primeiro, double segundo) {
+        if (Math.abs(primeiro - segundo) <= PlanningAlgorithm.EPSILON) {
+            return 0;
+        }
+        return Double.compare(primeiro, segundo);
+    }
+
+    private static final class ResumoDrone {
+        private final long droneId;
+        private double tempoTotal;
+        private long entregasConcluidas;
+
+        private ResumoDrone(long droneId) {
+            this.droneId = droneId;
+        }
+
+        private void adicionar(double tempoEstimadoEntrega, long entregas) {
+            tempoTotal += tempoEstimadoEntrega;
+            entregasConcluidas += entregas;
+        }
+
+        private RelatorioOperacional.DroneMaisEficiente comoIndicador() {
+            return new RelatorioOperacional.DroneMaisEficiente(droneId, entregasConcluidas,
+                    tempoTotal / entregasConcluidas);
+        }
     }
 }

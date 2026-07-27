@@ -4,6 +4,7 @@ import br.com.dti.drones.domain.Drone;
 import br.com.dti.drones.domain.Pedido;
 import br.com.dti.drones.domain.Planejamento;
 import br.com.dti.drones.domain.Prioridade;
+import br.com.dti.drones.domain.RelatorioOperacional;
 import br.com.dti.drones.domain.StatusViagem;
 import br.com.dti.drones.domain.TrechoRota;
 import br.com.dti.drones.domain.Viagem;
@@ -123,6 +124,28 @@ public final class ApiModels {
         public static SimulationStatusResponse from(SimulationSnapshot snapshot) {
             return new SimulationStatusResponse(snapshot.consultadoEm(), snapshot.drones().stream()
                     .map(DroneStatusResponse::from).toList());
+        }
+    }
+
+    public record DroneMaisEficienteResponse(long droneId, long entregasConcluidas,
+                                              @Schema(description = "Tempo médio estimado por pedido entregue, em segundos.")
+                                              double tempoMedioPorEntrega) {
+        public static DroneMaisEficienteResponse from(RelatorioOperacional.DroneMaisEficiente indicador) {
+            return new DroneMaisEficienteResponse(indicador.droneId(), indicador.entregasConcluidas(),
+                    indicador.tempoMedioPorEntrega());
+        }
+    }
+
+    public record RelatorioOperacionalResponse(
+            @Schema(description = "Tempo médio estimado por pedido entregue, em segundos. Nulo antes da primeira viagem concluída.")
+            Double tempoMedioPorEntrega,
+            @Schema(description = "Drone com menor tempo médio estimado por pedido. Nulo antes da primeira viagem concluída.")
+            DroneMaisEficienteResponse droneMaisEficiente) {
+        public static RelatorioOperacionalResponse from(RelatorioOperacional relatorio) {
+            DroneMaisEficienteResponse maisEficiente = relatorio.droneMaisEficiente() == null
+                    ? null
+                    : DroneMaisEficienteResponse.from(relatorio.droneMaisEficiente());
+            return new RelatorioOperacionalResponse(relatorio.tempoMedioPorEntrega(), maisEficiente);
         }
     }
 }
